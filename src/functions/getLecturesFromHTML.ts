@@ -43,39 +43,48 @@ export default function getLecturesFromHTML(
     // en navaden seznam, da je kasneje lazje matchat vaje s predavanji
     const parsedLectures: IndividualLectureAuditoryOrLaboratoryExcerise[] = [];
 
-    $("div.grid-entry").each((_, element) => {
-        // dobimo pozicijo v gridu kjer se nahajajo vaje/predavanje + backgroundColor
-        // oblika -> [grid-row, background-color]
-        const gridEntryAttributes: [string, string] = ["", ""];
-        $(element)
-            .attr("style")
-            ?.split(";")
-            .find((at) => {
-                if (at.includes("grid-row")) {
-                    gridEntryAttributes[0] = at.replace("grid-row: ", "").trim();
-                } else if (at.includes("background-color")) {
-                    gridEntryAttributes[1] = at.replace("background-color: ", "").trim();
-                }
-            });
+    $("div.tt-grid-col div.tt-entry").each((_, element) => {
+        // nov format: pozicija in barva sta v CSS spremenljivkah, npr.
+        // style="--row: 1; --rows: 3; --h: 6; --s: 130.48%; --l: 71.29%;"
+        // --row je 0-based od 07:00, nas grid pa je 1-based (07:00 = vrstica 1)
+        const cssVars: Record<string, string> = {};
+        ($(element).attr("style") || "").split(";").forEach((declaration) => {
+            const [name, ...value] = declaration.split(":");
+            if (name?.trim().startsWith("--")) cssVars[name.trim()] = value.join(":").trim();
+        });
 
-        const gridArea = $(element).parent().attr("style")?.trim().replace("grid-area: ", "") || "";
+        const row = parseInt(cssVars["--row"], 10);
+        const rows = parseInt(cssVars["--rows"], 10);
+        const day = $(element).closest("div.tt-grid-col").attr("data-day") || "";
+        if (Number.isNaN(row) || Number.isNaN(rows) || !day) return;
+
+        const saturation = Math.min(parseFloat(cssVars["--s"]) || 0, 100);
+        const gridEntryAttributes: [string, string] = [
+            `${row + 1} / span ${rows}`,
+            `hsl(${cssVars["--h"] || 0}, ${saturation}%, ${cssVars["--l"] || "50%"})`,
+        ];
+
+        const gridArea = `day${day}`; // MON -> dayMON
 
         // dobimo predmete
-        const lectureName = $(element).find("a.link-subject").text().trim();
+        const lectureName = $(element).find("a.tt-subject").text().trim();
 
-        const lectureNameHref = $(element).find("a.link-subject").attr("href")?.trim() || "";
+        const lectureNameHref = $(element).find("a.tt-subject").attr("href")?.trim() || "";
 
-        const rawEntryType = $(element).find("span.entry-type").text().trim(); // | P, | AV, | LV
-        const typeCleaned = rawEntryType.replace("|", "").trim(); // | P -> "P"; | AV -> "AV"...
+        const typeCleaned = $(element).find(".tt-entry-head .tt-type").text().trim(); // P, AV, LV
 
         // dobimo predavalnico in profesorja
-        const classroom = $(element).find("a.link-classroom").text().trim();
-        const professor = $(element).find("a.link-teacher").text().trim();
+        const classroom = $(element).find("a.tt-room").text().trim();
+        const professor = $(element)
+            .find("a.tt-teacher")
+            .map((_, teacherElem) => $(teacherElem).text().trim())
+            .get()
+            .join(", ");
 
         // seznam skupin ki obiskujejo neko predavanje
         const groups: string[] = [];
         $(element)
-            .find("a.link-group")
+            .find(".tt-entry-groups a")
             .each((_, groupElem) => {
                 groups.push($(groupElem).text().trim());
             });
